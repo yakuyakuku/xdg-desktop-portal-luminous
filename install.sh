@@ -143,6 +143,7 @@ if [[ "$SKIP_CONFIG" -eq 0 ]]; then
     cat > "$LUM_CFG" <<'EOF'
 color_scheme = "dark"
 accent_color = "#5865F2"
+screenshot_permission_check = false
 EOF
     echo "==> Created default dark config: ${LUM_CFG}"
   fi
