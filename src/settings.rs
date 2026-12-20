@@ -85,8 +85,12 @@ impl SettingsBackend {
         &self,
         namespaces: Vec<&str>,
     ) -> fdo::Result<HashMap<String, HashMap<String, OwnedVariant>>> {
-        if !namespaces.contains(&APPEARANCE) {
-            return Err(zbus::fdo::Error::Failed("No such namespace".to_string()));
+        let want_appearance = namespaces.is_empty()
+            || namespaces
+                .iter()
+                .any(|ns| ns.is_empty() || *ns == "*" || *ns == APPEARANCE || APPEARANCE.starts_with(ns.trim_end_matches('*')));
+        if !want_appearance {
+            return Ok(HashMap::new());
         }
         let mut output_setting = HashMap::<String, OwnedVariant>::new();
         let config = SETTING_CONFIG.lock().await;

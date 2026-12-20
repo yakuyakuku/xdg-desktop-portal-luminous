@@ -14,6 +14,7 @@ pub static USER_RUNNING_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
     PathBuf::from(cache_dir)
 });
 
+#[allow(dead_code)]
 pub static HEADLESS_START: LazyLock<bool> = LazyLock::new(|| {
     if std::env::var("WLR_BACKENDS").is_ok_and(|v| v == "headless") {
         return true;

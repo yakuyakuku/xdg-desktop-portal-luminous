@@ -1,33 +1,44 @@
+# Maintainer: Personal patched fork
 _pkgname=xdg-desktop-portal-luminous
-pkgname="${_pkgname}-git"
-pkgver=r27.b3a3e8a
+pkgname="${_pkgname}"
+pkgver=0.1.22
 pkgrel=1
 url='https://github.com/waycrate/xdg-desktop-portal-luminous'
-pkgdesc='xdg-desktop-portal backend for wlroots based compositors, providing screenshot and screencast'
+pkgdesc='Patched xdg-desktop-portal backend for wlroots compositors (per-window screencast & dark picker)'
 arch=('x86_64' 'aarch64')
-license=('BSD-2-Clause')
-depends=('xdg-desktop-portal')
-provides=("xdg-desktop-portal-impl")
-makedepends=('git' 'ninja' 'meson' 'rust')
-source=("${_pkgname}::git+${url}.git")
-sha256sums=('SKIP')
-options+=(!lto)
+license=('GPL-3.0-or-later')
+depends=('xdg-desktop-portal' 'pipewire' 'libxkbcommon' 'wayland' 'glib2' 'pango' 'cairo')
+provides=('xdg-desktop-portal-impl' "${_pkgname}")
+conflicts=("${_pkgname}-git")
+makedepends=('rust' 'cargo' 'clang' 'pkgconf')
+options=(!lto)
 
 build() {
-  cd "${_pkgname}"
-  meson setup build \
-    -Dprefix=/usr \
-    -Dlibexecdir=lib \
-    -Dbuildtype=release
-  ninja -C build
+  local root
+  root="$(cd "${startdir}/../.." && pwd)"
+  cd "${root}"
+  cargo build --release --locked --bin xdg-desktop-portal-luminous
 }
 
 package() {
-  cd "${_pkgname}"
-  DESTDIR="${pkgdir}" ninja -C build install
-}
+  local root
+  root="$(cd "${startdir}/../.." && pwd)"
 
-pkgver() {
-  cd "${_pkgname}"
-  printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  install -Dm755 "${root}/target/release/xdg-desktop-portal-luminous" \
+    "${pkgdir}/usr/lib/xdg-desktop-portal-luminous"
+  install -Dm644 "${root}/misc/luminous.portal" \
+    "${pkgdir}/usr/share/xdg-desktop-portal/portals/luminous.portal"
+
+  sed 's|@xdg_install_dir@|/usr/lib|g' \
+    "${root}/misc/org.freedesktop.impl.portal.desktop.luminous.service.in" \
+    | install -Dm644 /dev/stdin \
+      "${pkgdir}/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luminous.service"
+
+  sed 's|@xdg_install_dir@|/usr/lib|g' \
+    "${root}/misc/xdg-desktop-portal-luminous.service.in" \
+    | install -Dm644 /dev/stdin \
+      "${pkgdir}/usr/lib/systemd/user/xdg-desktop-portal-luminous.service"
+
+  install -Dm644 "${root}/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }

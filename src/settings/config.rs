@@ -73,7 +73,7 @@ impl From<SettingsConfigRead> for SettingsConfig {
 
 impl SettingsConfig {
     pub fn prefers_dark(&self) -> bool {
-        self.color_scheme == DARK_COLOR_NAME
+        self.color_scheme != LIGHT_COLOR_NAME
     }
 
     pub fn get_color_scheme(&self) -> u32 {

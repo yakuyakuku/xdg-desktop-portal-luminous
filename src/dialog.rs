@@ -29,7 +29,7 @@ const BACKGROUND_PROMPT_TOMBSTONE_CAPACITY: usize = 64;
 const CHOOSER_WIDTH: u32 = 1000;
 const CHOOSER_HEIGHT: u32 = 620;
 const CHOOSER_SHADOW_MARGIN: u32 = 24;
-const PERMISSION_DIALOG_WIDTH: u32 = 420;
+const PERMISSION_DIALOG_WIDTH: u32 = 480;
 const PERMISSION_DIALOG_HEIGHT: u32 = 200;
 const PERMISSION_DIALOG_SHADOW_MARGIN: u32 = 16;
 const USB_DIALOG_WIDTH: u32 = 460;
@@ -40,15 +40,22 @@ const PREVIEW_BUTTON_LINE_HEIGHT: f32 = 17.0;
 const FOOTER_HEIGHT: f32 = 81.0;
 const FOOTER_BOX_HEIGHT: f32 = 33.0;
 
-const ACCENT: Color = Color::from_rgb8(56, 132, 228);
-const DARK_ACCENT: Color = Color::from_rgb8(21, 83, 158);
+const ACCENT: Color = Color::from_rgb8(88, 101, 242); // Discord Blurple (#5865F2)
+const DARK_ACCENT: Color = Color::from_rgb8(88, 101, 242);
+const DISCORD_BG: Color = Color::from_rgb8(43, 45, 49); // #2B2D31
+const DISCORD_SURFACE: Color = Color::from_rgb8(30, 31, 34); // #1E1F22
+const DISCORD_CARD_HOVER: Color = Color::from_rgb8(53, 55, 60); // #35373C
+const DISCORD_BORDER: Color = Color::from_rgb8(63, 65, 71); // #3F4147
+const DISCORD_TEXT: Color = Color::from_rgb8(242, 243, 245); // #F2F3F5
 
+// Use Normal / Bold instead of Medium / Semibold to avoid cosmic-text
+// falling back to mismatched system fonts when intermediate weights are absent (#252).
 const FONT_MEDIUM: Font = Font {
-    weight: iced::font::Weight::Medium,
+    weight: iced::font::Weight::Normal,
     ..Font::DEFAULT
 };
 const FONT_SEMIBOLD: Font = Font {
-    weight: iced::font::Weight::Semibold,
+    weight: iced::font::Weight::Bold,
     ..Font::DEFAULT
 };
 
@@ -154,6 +161,7 @@ struct AreaSelectorGUI {
     sender_usb: Option<Sender<CopySelect>>,
     toplevels: Vec<TopLevelInfo>,
     screens: Vec<WlOutputInfo>,
+    picker_generation: u64,
     use_cursor: bool,
     prompt_text: Option<String>,
     active_background_handle: Option<String>,
@@ -244,9 +252,16 @@ pub enum Message {
         screens: Vec<WlOutputInfo>,
     },
     ScreenCastOpen {
+        generation: u64,
         top_levels: Vec<TopLevelInfo>,
         screens: Vec<WlOutputInfo>,
         show_cursor: bool,
+    },
+    ScreenCastThumbnail {
+        generation: u64,
+        is_screen: bool,
+        index: usize,
+        image: image::Handle,
     },
     Selected {
         id: iced::window::Id,
@@ -287,6 +302,7 @@ pub enum Message {
         checked: bool,
     },
     CloseUsbPrompt,
+    CloseScreenCastPrompt,
     ColorSchemeChanged(bool),
     StopCapture(String),
     IcedEvent(CaptureEvent),
@@ -295,18 +311,22 @@ pub enum Message {
 fn dialog_style(outlined: bool) -> impl Fn(&iced::Theme) -> container::Style + Copy {
     move |theme| {
         let palette = theme.extended_palette();
-        let base_palette = if palette.is_dark {
-            iced::theme::Palette::DARK
+        let (bg, text_color, border_color) = if palette.is_dark {
+            (DISCORD_BG, DISCORD_TEXT, DISCORD_BORDER)
         } else {
-            iced::theme::Palette::LIGHT
+            (
+                iced::theme::Palette::LIGHT.background,
+                iced::theme::Palette::LIGHT.text,
+                palette.background.strong.color,
+            )
         };
 
         container::Style {
-            background: Some(Background::Color(base_palette.background)),
-            text_color: Some(base_palette.text),
+            background: Some(Background::Color(bg)),
+            text_color: Some(text_color),
             border: Border {
                 color: if outlined {
-                    palette.background.strong.color
+                    border_color
                 } else {
                     Color::TRANSPARENT
                 },
@@ -314,9 +334,9 @@ fn dialog_style(outlined: bool) -> impl Fn(&iced::Theme) -> container::Style + C
                 radius: 12.0.into(),
             },
             shadow: Shadow {
-                color: Color::from_rgba8(0, 0, 0, if outlined { 0.15 } else { 0.12 }),
-                offset: Vector::new(0.0, 4.0),
-                blur_radius: if outlined { 12.0 } else { 16.0 },
+                color: Color::from_rgba8(0, 0, 0, if outlined { 0.35 } else { 0.25 }),
+                offset: Vector::new(0.0, 6.0),
+                blur_radius: if outlined { 18.0 } else { 20.0 },
             },
             ..container::Style::default()
         }
@@ -325,6 +345,9 @@ fn dialog_style(outlined: bool) -> impl Fn(&iced::Theme) -> container::Style + C
 
 fn tab_bar_style(theme: &iced::Theme) -> container::Style {
     let mut style = container::rounded_box(theme);
+    if theme.extended_palette().is_dark {
+        style.background = Some(Background::Color(DISCORD_SURFACE));
+    }
     style.border.radius = 8.0.into();
     style
 }
@@ -342,12 +365,26 @@ fn tab_style(selected: bool) -> impl Fn(&iced::Theme, button::Status) -> button:
 }
 
 fn bordered_button_style(theme: &iced::Theme, status: button::Status) -> button::Style {
-    let button_theme = if theme.extended_palette().is_dark {
-        iced::Theme::Dark
-    } else {
-        iced::Theme::Light
-    };
-    let mut style = button::background(&button_theme, status);
+    if theme.extended_palette().is_dark {
+        let bg = match status {
+            button::Status::Hovered | button::Status::Pressed => DISCORD_CARD_HOVER,
+            _ => DISCORD_SURFACE,
+        };
+        return button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: DISCORD_TEXT,
+            border: Border {
+                color: match status {
+                    button::Status::Hovered => DARK_ACCENT,
+                    _ => DISCORD_BORDER,
+                },
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            ..button::Style::default()
+        };
+    }
+    let mut style = button::background(&iced::Theme::Light, status);
     style.border = Border {
         color: theme.extended_palette().background.strong.color,
         width: 1.0,
@@ -429,22 +466,26 @@ fn close_window(id: iced::window::Id) -> Task<Message> {
 
 fn dialog_theme(prefers_dark: bool) -> iced::Theme {
     let base_palette = if prefers_dark {
-        iced::theme::Palette::DARK
+        iced::theme::Palette {
+            background: DISCORD_BG,
+            text: DISCORD_TEXT,
+            primary: DARK_ACCENT,
+            ..iced::theme::Palette::DARK
+        }
     } else {
-        iced::theme::Palette::LIGHT
+        iced::theme::Palette {
+            primary: ACCENT,
+            ..iced::theme::Palette::LIGHT
+        }
     };
-    let widget_palette = iced::theme::Palette {
-        primary: if prefers_dark { DARK_ACCENT } else { ACCENT },
-        ..base_palette
-    };
-    let mut widget_colors = iced::theme::palette::Extended::generate(widget_palette);
+    let mut widget_colors = iced::theme::palette::Extended::generate(base_palette);
     widget_colors.background.base.color = Color::TRANSPARENT;
 
     iced::Theme::custom_with_fn(
         "Luminous dialogs",
         iced::theme::Palette {
             background: Color::TRANSPARENT,
-            ..widget_palette
+            ..base_palette
         },
         move |_| widget_colors,
     )
@@ -643,6 +684,7 @@ impl AreaSelectorGUI {
             sender_usb: None,
             toplevels: Vec::new(),
             screens: Vec::new(),
+            picker_generation: 0,
             use_cursor: false,
             prompt_text: None,
             active_background_handle: None,
@@ -820,6 +862,8 @@ impl AreaSelectorGUI {
                 }
 
                 self.window_id = None;
+                self.toplevels.clear();
+                self.screens.clear();
                 if self.gui_mode == GuiMode::BackgroundPrompt {
                     self.gui_mode = GuiMode::ScreenShot;
                     self.prompt_text = None;
@@ -854,6 +898,7 @@ impl AreaSelectorGUI {
                 })
             }
             Message::ScreenCastOpen {
+                generation,
                 top_levels: toplevels,
                 screens,
                 show_cursor,
@@ -869,6 +914,7 @@ impl AreaSelectorGUI {
                 if self.gui_mode == GuiMode::ScreenShot {
                     self.mode = ViewMode::Screens;
                 }
+                self.picker_generation = generation;
                 self.use_cursor = show_cursor;
                 self.gui_mode = GuiMode::ScreenCast;
                 self.toplevels = toplevels;
@@ -879,6 +925,27 @@ impl AreaSelectorGUI {
                     settings: chooser_layer_settings(),
                     id,
                 })
+            }
+            Message::ScreenCastThumbnail {
+                generation,
+                is_screen,
+                index,
+                image,
+            } => {
+                if self.window_id.is_none()
+                    || self.gui_mode != GuiMode::ScreenCast
+                    || self.picker_generation != generation
+                {
+                    return Task::none();
+                }
+                if is_screen {
+                    if let Some(screen) = self.screens.get_mut(index) {
+                        screen.image = Some(image);
+                    }
+                } else if let Some(tl) = self.toplevels.get_mut(index) {
+                    tl.image = Some(image);
+                }
+                Task::none()
             }
             Message::ReadyShot(sender) => {
                 self.sender_shot = Some(sender);
@@ -977,12 +1044,12 @@ impl AreaSelectorGUI {
                     return Task::none();
                 }
 
-                self.window_id = None;
+                let closed_id = self.window_id.take();
                 self.gui_mode = GuiMode::ScreenShot;
                 self.prompt_text = None;
                 self.active_background_handle = None;
 
-                if let Some(id) = self.window_id.take() {
+                if let Some(id) = closed_id {
                     self.close_window_and_show_next_background_prompt(id)
                 } else {
                     self.show_next_background_prompt()
@@ -1028,6 +1095,16 @@ impl AreaSelectorGUI {
                     Task::none()
                 }
             }
+            Message::CloseScreenCastPrompt => {
+                if self.gui_mode != GuiMode::ScreenCast {
+                    return Task::none();
+                }
+                if let Some(id) = self.window_id.take() {
+                    self.close_window_and_show_next_background_prompt(id)
+                } else {
+                    Task::none()
+                }
+            }
             Message::ColorSchemeChanged(prefers_dark) => {
                 self.prefers_dark = prefers_dark;
                 Task::none()
@@ -1066,6 +1143,70 @@ impl AreaSelectorGUI {
                 Task::batch(tasks)
             }
             Message::IcedEvent(CaptureEvent { id, event }) => {
+                // Handle Escape and compositor-driven close for active portal dialogs so
+                // pending D-Bus Start() calls never hang forever when a dialog is dismissed.
+                if self.window_id == Some(id) {
+                    let is_escape = matches!(
+                        event,
+                        Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                            key: iced::keyboard::Key::Named(
+                                iced::keyboard::key::Named::Escape
+                            ),
+                            ..
+                        })
+                    );
+                    let is_closed = matches!(event, Event::Window(iced::window::Event::Closed));
+                    if is_escape || is_closed {
+                        match self.gui_mode {
+                            GuiMode::ScreenCast => {
+                                if let Some(sender) = self.sender_cast.as_mut() {
+                                    let _ = sender.try_send(CopySelect::Cancel);
+                                }
+                            }
+                            GuiMode::ScreenShot => {
+                                if let Some(sender) = self.sender_shot.as_mut() {
+                                    let _ = sender.try_send(CopySelect::Cancel);
+                                }
+                            }
+                            GuiMode::PermissionPrompt { mode, .. } => match mode {
+                                PermissionMode::Remote => {
+                                    if let Some(sender) = self.sender_remote.as_mut() {
+                                        let _ = sender.try_send(CopySelect::Cancel);
+                                    }
+                                }
+                                PermissionMode::ScreenShot => {
+                                    if let Some(sender) = self.sender_shot.as_mut() {
+                                        let _ = sender.try_send(CopySelect::Cancel);
+                                    }
+                                }
+                            },
+                            GuiMode::BackgroundPrompt => {
+                                if let Some(handle) = self.active_background_handle.take() {
+                                    self.send_background_response(
+                                        CopySelect::BackgroundPermission { handle, result: 0 },
+                                    );
+                                }
+                                self.gui_mode = GuiMode::ScreenShot;
+                                self.prompt_text = None;
+                            }
+                            GuiMode::UsbPrompt => {
+                                if let Some(sender) = self.sender_usb.as_mut() {
+                                    let _ = sender.try_send(CopySelect::Usb(Vec::new()));
+                                }
+                                self.gui_mode = GuiMode::ScreenShot;
+                                self.prompt_text = None;
+                                self.usb_entries.clear();
+                            }
+                        }
+                        self.window_id = None;
+                        return if is_closed {
+                            self.show_next_background_prompt()
+                        } else {
+                            self.close_window_and_show_next_background_prompt(id)
+                        };
+                    }
+                }
+
                 let Some(CaptureInfo { handle, size, .. }) = self
                     .capture_infos
                     .values()
@@ -1273,7 +1414,7 @@ impl AreaSelectorGUI {
         .style(bordered_button_style);
 
         let allow_once_button = button(
-            text("AllowOnce")
+            text("Allow Once")
                 .size(14)
                 .line_height(Pixels(17.0))
                 .font(FONT_MEDIUM),
@@ -1286,7 +1427,7 @@ impl AreaSelectorGUI {
         .padding([8, 16])
         .style(primary_button_style);
         let always_allow_button = button(
-            text("AlwaysAllow")
+            text("Always Allow")
                 .size(14)
                 .line_height(Pixels(17.0))
                 .font(FONT_MEDIUM),
@@ -1555,11 +1696,7 @@ impl AreaSelectorGUI {
 
         let cursor_checkbox = checkbox(self.use_cursor)
             .label("Include cursor")
-            .on_toggle_maybe(if self.gui_mode == GuiMode::ScreenShot {
-                Some(Message::ToggleCursor)
-            } else {
-                None
-            })
+            .on_toggle(Message::ToggleCursor)
             .size(16)
             .spacing(8)
             .text_size(14)

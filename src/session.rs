@@ -23,10 +23,6 @@ pub async fn append_session(session: Session) {
 
 #[must_use]
 pub async fn remove_session(session: &Session) -> bool {
-    // It will always alive
-    if matches!(session.persist_mode, PersistMode::Application) {
-        return false;
-    }
     let mut sessions = SESSIONS.lock().await;
     let Some(index) = sessions
         .iter()
@@ -34,11 +30,13 @@ pub async fn remove_session(session: &Session) -> bool {
     else {
         return true;
     };
+    sessions.remove(index);
+    drop(sessions);
+
     remove_cast_session(&session.handle_path.to_string()).await;
     remove_remote_session(session.handle_path.as_ref()).await;
     remove_capture_session(session.handle_path.as_ref()).await;
     remove_clipboard_session(session.handle_path.as_ref()).await;
-    sessions.remove(index);
     true
 }
 
@@ -180,6 +178,9 @@ impl Session {
         if let Some(persist_mode) = options.persist_mode {
             self.persist_mode = persist_mode;
         }
+        if options.restore_data.is_some() {
+            self.restore_data = options.restore_data;
+        }
     }
 
     pub fn set_remote_options(&mut self, options: SelectDevicesOptions) {
@@ -207,7 +208,7 @@ impl Session {
         server
             .remove::<Self, &OwnedObjectPath>(&self.handle_path)
             .await?;
-        Self::closed(&cxts, "Closed").await?;
+        Self::closed(&cxts).await?;
         Ok(())
     }
 
@@ -217,5 +218,5 @@ impl Session {
     }
 
     #[zbus(signal)]
-    async fn closed(signal_ctxt: &SignalEmitter<'_>, message: &str) -> zbus::Result<()>;
+    async fn closed(signal_ctxt: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
