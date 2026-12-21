@@ -528,7 +528,8 @@ impl StreamingData {
 
         let data = &mut datas[0];
         data.type_ = libspa_sys::SPA_DATA_MemFd;
-        data.flags = 0;
+        // PipeWire derives mmap prot flags from data.flags; 0 causes PROT_NONE -> SEGV_ACCERR in OBS.
+        data.flags = libspa_sys::SPA_DATA_FLAG_READABLE | libspa_sys::SPA_DATA_FLAG_MAPPABLE;
         data.fd = fd.into_raw_fd().into();
         data.data = std::ptr::null_mut();
         data.maxsize = byte_size;
